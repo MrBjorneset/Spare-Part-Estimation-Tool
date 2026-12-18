@@ -383,7 +383,24 @@ def calculate_spare_parts(machine_parts_df, parts_df, machine_counts, kit_compon
     # ===============================
     result_df = pd.concat([maintenance, jobb], ignore_index=True)
 
-    result_df = result_df.sort_values("PartNumber")
+    # ===============================
+    # SORT BY MACHINE
+    #   "Machine" lists every selected machine that uses the part (A–Z).
+    #   Rows are grouped by that list, then by part number, so each machine's
+    #   parts sit together and parts shared by several machines follow them.
+    # ===============================
+    machines_per_part = (
+        merged.groupby("PartNumber")["MachineType"]
+        .apply(lambda s: ", ".join(sorted(s.dropna().astype(str).unique())))
+    )
+    result_df["Machine"] = result_df["PartNumber"].map(machines_per_part)
+    result_df["_n_machines"] = result_df["Machine"].str.count(",") + 1
+    result_df = (
+        result_df
+        .sort_values(["_n_machines", "Machine", "PartNumber"])
+        .drop(columns="_n_machines")
+        .reset_index(drop=True)
+    )
 
     # ===============================
     # KIT FLAGS
