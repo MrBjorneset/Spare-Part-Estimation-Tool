@@ -238,6 +238,19 @@ def upsert_machine_part(machine_type, part_number, qty_per_machine):
     return True, f"Part '{part_number}' linked to '{machine_type}' with QtyPerMachine={qty_per_machine}."
 
 
+def delete_machine_part(machine_type, part_number):
+    """Unlink a part from a machine (removes one row from machine_parts)."""
+    eng = get_engine()
+    with eng.begin() as conn:
+        res = conn.execute(
+            text('DELETE FROM machine_parts WHERE "MachineType" = :mt AND "PartNumber" = :pn'),
+            {"mt": str(machine_type).strip(), "pn": str(part_number).strip()},
+        )
+    if res.rowcount == 0:
+        return False, f"Error: '{part_number}' is not linked to '{machine_type}'."
+    return True, f"Unlinked '{part_number}' from '{machine_type}'."
+
+
 def get_part_references(part_number):
     """
     Count where a part is used elsewhere, so the UI can warn before deleting:

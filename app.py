@@ -323,23 +323,30 @@ with tab_calc:
                 st.success(msg)
 
                 # ── Custom result rows: kits get a clickable dropdown ──────
-                widths = [2, 3, 2, 1.4, 0.8, 0.9]
+                widths = [1.8, 2, 3, 2, 1.4, 0.8, 0.9]
                 hdr = st.columns(widths)
                 for col, label in zip(
-                    hdr, ["Part Number", "Description", "Location", "Service", "Qty", "In kit"]
+                    hdr, ["Machine", "Part Number", "Description", "Location", "Service", "Qty", "In kit"]
                 ):
                     col.markdown(f"**{label}**")
                 st.divider()
 
+                prev_machine = None
                 for _, row in result_df.iterrows():
+                    # Thin divider between machine groups
+                    if prev_machine is not None and row["Machine"] != prev_machine:
+                        st.divider()
+                    prev_machine = row["Machine"]
+
                     c = st.columns(widths)
-                    c[0].write(str(row["PartNumber"]))
-                    c[1].write(row["Description"] if pd.notna(row["Description"]) else "—")
+                    c[0].write(row["Machine"] if pd.notna(row["Machine"]) else "—")
+                    c[1].write(str(row["PartNumber"]))
+                    c[2].write(row["Description"] if pd.notna(row["Description"]) else "—")
                     loc = row.get("Location")
-                    c[2].write(loc if pd.notna(loc) else "—")
-                    c[3].write(row["DefaultServiceType"])
-                    c[4].write(int(row["TotalQty"]))
-                    c[5].write("✓" if row["InKit"] else "")
+                    c[3].write(loc if pd.notna(loc) else "—")
+                    c[4].write(row["DefaultServiceType"])
+                    c[5].write(int(row["TotalQty"]))
+                    c[6].write("✓" if row["InKit"] else "")
 
                     if row["IsKit"]:
                         qty = int(row["TotalQty"])
@@ -371,6 +378,7 @@ with tab_calc:
 
                 st.write("")
                 export_df = result_df.drop(columns=["IsKit"])
+                export_df = export_df[["Machine"] + [c for c in export_df.columns if c != "Machine"]]
                 buffer = BytesIO()
                 export_df.to_excel(buffer, index=False)
                 buffer.seek(0)
@@ -504,8 +512,61 @@ with tab_add_link:
                 parts_df[["PartNumber", "Description", "DefaultServiceType"]],
                 on="PartNumber", how="left",
             )
-            st.caption(f"**{len(enriched)} parts** currently linked to **{link_machine}**:")
-            st.dataframe(enriched, width="stretch", hide_index=True)
+            st.caption(
+                f"**{len(enriched)} parts** currently linked to **{link_machine}**. "
+                "Change a Qty/machine and press Save, or 🔓 to unlink a part that was linked by mistake:"
+            )
+            h0, h1, h2, h3, h4 = st.columns([2, 3, 1.5, 1, 1])
+            h0.markdown("**Part**")
+            h1.markdown("**Description**")
+            h2.markdown("**Service type**")
+            h3.markdown("**Qty/machine**")
+            h4.markdown("**Unlink**")
+
+            m_edits = []
+            for _, mrow in enriched.iterrows():
+                pn = mrow["PartNumber"]
+                cur_qty = int(mrow["QtyPerMachine"])
+                c0, c1, c2, c3, c4 = st.columns([2, 3, 1.5, 1, 1])
+                c0.write(pn)
+                c1.write(mrow["Description"] if pd.notna(mrow["Description"]) else "—")
+                c2.write(mrow["DefaultServiceType"] if pd.notna(mrow["DefaultServiceType"]) else "—")
+                new_qty = c3.number_input(
+                    "qty", min_value=1, step=1, value=cur_qty,
+                    key=f"mq_{link_machine}_{pn}", label_visibility="collapsed",
+                )
+                m_edits.append((pn, cur_qty, int(new_qty)))
+                if c4.button("🔓", key=f"unlink_{link_machine}_{pn}", help=f"Unlink {pn} from {link_machine}"):
+                    st.session_state["pending_unlink"] = (link_machine, pn)
+
+            # Confirm before unlinking, so a misclick doesn't remove the wrong part
+            pending = st.session_state.get("pending_unlink")
+            if pending and pending[0] == link_machine:
+                p_machine, p_pn = pending
+                st.warning(f"Unlink **{p_pn}** from **{p_machine}**? The part itself stays in the catalogue.")
+                cy, cn = st.columns(2)
+                if cy.button("✅ Yes, unlink", width="stretch", key="unlink_yes"):
+                    ok, msg = db.delete_machine_part(p_machine, p_pn)
+                    st.session_state.pop("pending_unlink", None)
+                    if ok:
+                        load_tables_cached.clear()
+                        st.success(msg)
+                        st.rerun()
+                    else:
+                        st.error(msg)
+                if cn.button("Cancel", width="stretch", key="unlink_no"):
+                    st.session_state.pop("pending_unlink", None)
+                    st.rerun()
+
+            if st.button("💾 Save quantity changes", width="stretch", key=f"savemach_{link_machine}"):
+                changed = 0
+                for pn, cur_qty, new_qty in m_edits:
+                    if new_qty != cur_qty:
+                        db.upsert_machine_part(link_machine, pn, new_qty)
+                        changed += 1
+                load_tables_cached.clear()
+                st.success(f"Updated {changed} part(s)." if changed else "No quantity changes to save.")
+                st.rerun()
 
     # ============================================================
     # KIT LINK
