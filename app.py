@@ -397,15 +397,33 @@ with tab_calc:
             st.subheader("Parts Catalogue")
             st.caption(f"{len(parts_df)} parts in the catalogue")
 
-            search = st.text_input("🔍 Search", placeholder="Filter by part number, description…", key="cat_search")
+            search = st.text_input("🔍 Search", placeholder="Filter by machine, part number, description…", key="cat_search")
 
-            filtered = parts_df
+            # Same ordering as the results: group by the machine(s) each part is
+            # linked to, then by part number. Unlinked parts go last.
+            machines_per_part = (
+                machine_parts_df.groupby("PartNumber")["MachineType"]
+                .apply(lambda s: ", ".join(sorted(s.dropna().astype(str).unique())))
+            )
+            catalogue = parts_df.copy()
+            catalogue.insert(0, "Machine", catalogue["PartNumber"].map(machines_per_part))
+            catalogue["_unlinked"]   = catalogue["Machine"].isna()
+            catalogue["_n_machines"] = catalogue["Machine"].fillna("").str.count(",") + 1
+            catalogue = (
+                catalogue
+                .sort_values(["_unlinked", "_n_machines", "Machine", "PartNumber"])
+                .drop(columns=["_unlinked", "_n_machines"])
+            )
+            catalogue["Machine"] = catalogue["Machine"].fillna("— not linked —")
+
+            filtered = catalogue
             if search:
                 mask = (
-                    parts_df["PartNumber"].str.contains(search, case=False, na=False) |
-                    parts_df["Description"].str.contains(search, case=False, na=False)
+                    catalogue["Machine"].str.contains(search, case=False, na=False) |
+                    catalogue["PartNumber"].str.contains(search, case=False, na=False) |
+                    catalogue["Description"].str.contains(search, case=False, na=False)
                 )
-                filtered = parts_df[mask]
+                filtered = catalogue[mask]
 
             st.dataframe(filtered, width="stretch", hide_index=True)
 
